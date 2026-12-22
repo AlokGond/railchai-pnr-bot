@@ -1,8 +1,8 @@
 # RailChai PNR Bot
 
-An always-on Telegram bot that turns a 10-digit Indian Railways PNR into a clean, ConfirmTkt-style status card.
+**Telegram bot:** [@pnr_statusbot](https://t.me/pnr_statusbot) · **Webhook service:** [railchai-pnr-bot.vercel.app](https://railchai-pnr-bot.vercel.app) · **Source:** [github.com/AlokGond/railchai-pnr-bot](https://github.com/AlokGond/railchai-pnr-bot)
 
-**Live:** Vercel production deployment (webhook) — no laptop, VPS or polling process needed.
+An always-on Telegram bot that turns a 10-digit Indian Railways PNR into a clean, ConfirmTkt-style status card. It runs on Vercel as a secret-verified webhook, so no laptop, VPS or polling process is needed.
 
 ## What it does
 
