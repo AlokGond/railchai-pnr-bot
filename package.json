@@ -1,0 +1,14 @@
+{
+  "name": "railchai-pnr-bot",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Always-on Telegram bot for live Indian Railways PNR status via ConfirmTkt.",
+  "scripts": {
+    "test": "node --test",
+    "setup": "node scripts/setup.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
