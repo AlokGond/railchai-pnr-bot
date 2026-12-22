@@ -16,7 +16,7 @@ import {
   formatRoute,
   escapeHtml,
 } from '../lib/format.js'
-import { HELP_TEXT, WELCOME_TEXT, handleUpdate } from '../lib/handler.js'
+import { HELP_TEXT, WELCOME_TEXT, errorText, handleUpdate } from '../lib/handler.js'
 import { TelegramApiError, createTelegramApi } from '../lib/telegram.js'
 
 const FIXED_NOW = new Date('2026-12-22T12:00:00Z') // 5:30 pm IST
@@ -256,26 +256,32 @@ test('escapeHtml escapes markup characters', () => {
   assert.equal(escapeHtml('<b>A & "B"</b>'), '&lt;b&gt;A &amp; &quot;B&quot;&lt;/b&gt;')
 })
 
-test('formatPnrStatus renders a full ConfirmTkt-style status card', () => {
+test('formatPnrStatus renders a clear, simple RailChai status card', () => {
   const { text, reply_markup } = formatPnrStatus(payload, { now: FIXED_NOW })
   assert.match(text, /PNR 1234567890/)
-  assert.match(text, /Shaheed Exp.*14674/)
-  assert.match(text, /Tue, 22 Dec 2026/)
-  assert.match(text, /SL · Sleeper · General/)
-  assert.match(text, /Sirhind Junction<\/b> \(SIR\) → <b>Deoria Sadar<\/b> \(DEOS\)/)
-  assert.match(text, /Dep 17:02 · Arr 13:15 \(\+1 day\)/)
-  assert.match(text, /Platform 2 · .*Chart prepared/)
-  assert.match(text, /₹505/)
+  assert.match(text, /Shaheed Exp<\/b> · Train 14674/)
+  assert.match(text, /Journey date:<\/b> Tue, 22 Dec 2026/)
+  assert.match(text, /Class:<\/b> SL \(Sleeper\) · General/)
+  assert.match(
+    text,
+    /Route:<\/b> <b>Sirhind Junction<\/b> \(SIR\) → <b>Deoria Sadar<\/b> \(DEOS\)/,
+  )
+  assert.match(text, /Timing:<\/b> Departure 17:02 · Arrival 13:15 \(\+1 day\)/)
+  assert.match(text, /Platform:<\/b> 2/)
+  assert.match(text, /Chart:<\/b> Prepared ✅/)
+  assert.match(text, /Fare:<\/b> ₹505/)
   assert.match(text, /Passengers \(1\)/)
+  assert.match(text, /Passenger 1/)
   assert.match(text, /Booking: <code>GNWL 86<\/code>/)
   assert.match(text, /Current: <code>RAC S1 63<\/code>/)
-  assert.match(text, /Coach <b>S1<\/b> · Berth <b>63<\/b>/)
-  assert.match(text, /Updated 22 Dec, 5:30 pm IST/)
+  assert.match(text, /Seat: Coach <b>S1<\/b> · Berth <b>63<\/b>/)
+  assert.match(text, /RailChai · Updated 22 Dec, 5:30 pm IST/)
+  assert.ok(!/ConfirmTkt/i.test(text))
   assert.deepEqual(reply_markup, {
     inline_keyboard: [
       [
-        { text: '🔄 Refresh status', callback_data: 'st:1234567890' },
-        { text: '🛤 Route & stops', callback_data: 'rt:1234567890' },
+        { text: '🔄 Refresh Status', callback_data: 'st:1234567890' },
+        { text: '🛤 Route & Stops', callback_data: 'rt:1234567890' },
       ],
     ],
   })
@@ -311,40 +317,99 @@ test('formatPnrStatus handles waitlisted tickets without a coach', () => {
     { now: FIXED_NOW },
   )
   assert.match(text, /Current: <code>GNWL 8<\/code>/)
+  assert.ok(!text.includes('Seat:'))
   assert.ok(!text.includes('Coach <b>'))
   assert.ok(!text.includes('Platform'))
   assert.ok(!text.includes('₹'))
 })
 
-test('formatRoute renders stops between boarding and destination with a back button', () => {
+test('formatPnrStatus shows train cancelled and berth type clearly', () => {
+  const { text } = formatPnrStatus(
+    {
+      ...payload,
+      trainCancelledFlag: true,
+      chartPrepared: false,
+      passengerStatus: [
+        {
+          number: 2,
+          bookingStatus: 'GNWL 20',
+          currentStatus: 'CNF S2 14',
+          currentCoachId: 'S2',
+          currentBerthNo: '14',
+          currentBerthCode: 'UB',
+        },
+      ],
+    },
+    { now: FIXED_NOW },
+  )
+  assert.match(text, /⚠️ <b>Train cancelled<\/b>/)
+  assert.match(text, /Chart:<\/b> Not prepared yet/)
+  assert.match(text, /Passengers \(1\)/)
+  assert.match(text, /Passenger 2/)
+  assert.match(text, /Seat: Coach <b>S2<\/b> · Berth <b>14<\/b> \(Upper\)/)
+})
+
+test('formatRoute renders clear stops between boarding and destination with a back button', () => {
   const { text, reply_markup } = formatRoute(payload, flatStops, {
     now: FIXED_NOW,
     pnr: TEST_PNR,
   })
-  assert.match(text, /Route &amp; stops/)
+  assert.match(text, /Route &amp; Stops/)
+  assert.match(text, /Shaheed Exp<\/b> · Train 14674/)
   assert.match(text, /Sirhind Junction<\/b> \(SIR\) → <b>Deoria Sadar<\/b> \(DEOS\)/)
-  assert.match(text, /Sirhind Jn<\/b> \(SIR\) · Arr 16:55 · Dep 17:02 · PF 2/)
+  assert.match(text, /01\. <b>Sirhind Jn<\/b> \(SIR\)\nArrival: 16:55 · Departure: 17:02 · Platform: 2/)
   assert.match(text, /Rajpura Jn<\/b> \(RPJ\)/)
-  assert.match(text, /Deoria Sadar<\/b> \(DEOS\) · Arr 13:15 · Dep 13:17 · PF 3 · Day 2/)
+  assert.match(
+    text,
+    /Deoria Sadar<\/b> \(DEOS\)\nArrival: 13:15 · Departure: 13:17 · Platform: 3 · Day 2/,
+  )
   assert.ok(!text.includes('Amritsar'))
   assert.ok(!text.includes('Mananwala'))
   assert.ok(!text.includes('Gorakhpur'))
-  assert.match(text, /4 stops/)
+  assert.match(text, /RailChai · 4 stops · Updated 22 Dec, 5:30 pm IST/)
+  assert.ok(!/ConfirmTkt/i.test(text))
   assert.deepEqual(reply_markup, {
-    inline_keyboard: [[{ text: '⬅️ Back to status', callback_data: 'st:1234567890' }]],
+    inline_keyboard: [[{ text: '⬅️ Back to Status', callback_data: 'st:1234567890' }]],
   })
 })
 
-test('formatRoute falls back to major stops when the leg is missing', () => {
+test('formatRoute falls back to main stops when the leg is missing', () => {
   const { text } = formatRoute(
     { ...payload, boardingPoint: 'XXX', from: 'XXX', to: 'YYY' },
     flatStops,
     { pnr: TEST_PNR },
   )
-  assert.match(text, /major stops dikhaye ja rahe hain/)
+  assert.match(text, /main stops dikhaye ja rahe hain/)
   assert.match(text, /Amritsar Jn/)
   assert.match(text, /Gorakhpur Jn/)
-  assert.match(text, /6 stops \(major\)/)
+  assert.match(text, /RailChai · 6 main stops/)
+})
+
+test('formatRoute collapses very long routes and stays within Telegram message limits', () => {
+  const longStops = [
+    ...flatStops,
+    ...Array.from({ length: 30 }, (_, index) => ({
+      StationCode: `X${index}`,
+      StationName: `Long Station Name ${index}`,
+      ArrivalTime: '10:00',
+      DepartureTime: '10:05',
+      ExpectedPlatformNo: '1',
+      Day: 2,
+      main: true,
+      distance: 500 + index * 10,
+    })),
+  ]
+  // Put the extra stops before the destination so they fall within the leg.
+  const leg = [
+    flatStops[2],
+    ...longStops.slice(flatStops.length),
+    flatStops[3],
+    flatStops[4],
+    flatStops[5],
+  ]
+  const { text } = formatRoute(payload, leg, { now: FIXED_NOW, pnr: TEST_PNR })
+  assert.match(text, /aur stops is beech me/)
+  assert.ok(text.length < 4096, `route message too long: ${text.length}`)
 })
 
 /* ------------------------------------------------------------------ */
@@ -398,6 +463,19 @@ test('/pnr command, /start and /help work, including @botname suffix', async () 
   assert.match(suffixed.calls.at(-1)[2], /PNR 1234567890/)
 })
 
+test('bot copy is branded RailChai and never mentions the upstream data provider', () => {
+  for (const text of [WELCOME_TEXT, HELP_TEXT]) {
+    assert.match(text, /RailChai/)
+    assert.ok(!/confirmtkt/i.test(text))
+  }
+  const errors = ['flushed', 'invalid', 'rate_limited', 'timeout', 'network', 'schedule_unavailable', 'other']
+  for (const code of errors) {
+    const text = errorText(TEST_PNR, new PnrLookupError('upstream technical detail', code))
+    assert.ok(!/confirmtkt/i.test(text), `${code} mentions provider`)
+    assert.ok(!/upstream technical detail/.test(text), `${code} leaks technical detail`)
+  }
+})
+
 test('wrong digit lengths are rejected without calling the live service', async () => {
   let lookups = 0
   const lookupPnr = async () => {
@@ -428,7 +506,7 @@ test('wrong digit lengths are rejected without calling the live service', async 
 test('non-PNR text and non-text messages get clear guidance', async () => {
   const plain = makeDeps()
   await handleUpdate(messageUpdate('hello'), plain.deps)
-  assert.match(plain.calls.at(-1)[2], /10-digit PNR bhejiye/)
+  assert.match(plain.calls.at(-1)[2], /10 digit ka PNR bhejiye/)
 
   const unknown = makeDeps()
   await handleUpdate(messageUpdate('/foo'), unknown.deps)
@@ -436,7 +514,7 @@ test('non-PNR text and non-text messages get clear guidance', async () => {
 
   const sticker = makeDeps()
   await handleUpdate({ update_id: 2, message: { chat: { id: 777 }, sticker: { file_id: 'x' } } }, sticker.deps)
-  assert.match(sticker.calls.at(-1)[2], /Sirf text me 10-digit PNR/)
+  assert.match(sticker.calls.at(-1)[2], /PNR text me bhejiye/)
 })
 
 test('lookup failures send friendly messages instead of throwing', async () => {
@@ -447,7 +525,7 @@ test('lookup failures send friendly messages instead of throwing', async () => {
   })
   await handleUpdate(messageUpdate(TEST_PNR), flushed.deps)
   const [, , text, extra] = flushed.calls.at(-1)
-  assert.match(text, /chart prepare nahi hua hai ya PNR invalid\/flushed hai/)
+  assert.match(text, /chart abhi tayyar na hua ho, ya PNR galat ho/)
   assert.equal(extra.reply_markup, undefined)
 
   const timeout = makeDeps({
@@ -456,7 +534,7 @@ test('lookup failures send friendly messages instead of throwing', async () => {
     },
   })
   await handleUpdate(messageUpdate(TEST_PNR), timeout.deps)
-  assert.match(timeout.calls.at(-1)[2], /time le liya/)
+  assert.match(timeout.calls.at(-1)[2], /samay lag raha hai/)
 
   const surprise = makeDeps({
     lookupPnr: async () => {
@@ -511,7 +589,7 @@ test('route callback fetches PNR + schedule and edits to the route view', async 
   assert.equal(routeCalls, 1)
   assert.deepEqual(calls[0], ['answerCallbackQuery', 'cb-2'])
   const [, , , text, extra] = calls[1]
-  assert.match(text, /Route &amp; stops/)
+  assert.match(text, /Route &amp; Stops/)
   assert.match(text, /Rajpura Jn/)
   assert.equal(extra.reply_markup.inline_keyboard[0][0].callback_data, 'st:1234567890')
 })
@@ -534,7 +612,7 @@ test('route callback failure shows an error card with a back button', async () =
     deps,
   )
   const [, , , text, extra] = calls[1]
-  assert.match(text, /schedule abhi nahi mil raha/)
+  assert.match(text, /route abhi nahi mil raha/)
   assert.equal(extra.reply_markup.inline_keyboard[0][0].callback_data, `st:${TEST_PNR}`)
 })
 

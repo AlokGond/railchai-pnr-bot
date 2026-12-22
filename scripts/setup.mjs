@@ -4,8 +4,8 @@
  *   node scripts/setup.mjs --url https://your-project.vercel.app
  *
  * Reads TELEGRAM_BOT_TOKEN and TELEGRAM_WEBHOOK_SECRET from the environment or
- * .env.local, sets the webhook with a secret token, registers commands and
- * bot descriptions, then prints the webhook info.
+ * .env.local, sets the webhook with a secret token, registers commands, name,
+ * descriptions and the profile photo, then prints the live webhook info.
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -28,14 +28,18 @@ function fail(message) {
 
 const args = process.argv.slice(2)
 let cliUrl = ''
+let cliPhoto = ''
 for (let index = 0; index < args.length; index += 1) {
   if (args[index] === '--url') cliUrl = args[index + 1] ?? ''
   if (args[index].startsWith('--url=')) cliUrl = args[index].slice('--url='.length)
+  if (args[index] === '--photo') cliPhoto = args[index + 1] ?? ''
+  if (args[index].startsWith('--photo=')) cliPhoto = args[index].slice('--photo='.length)
 }
 
 const baseUrl = (cliUrl || process.env.BOT_BASE_URL || '').replace(/\/+$/, '')
 const token = process.env.TELEGRAM_BOT_TOKEN
 const secret = process.env.TELEGRAM_WEBHOOK_SECRET
+const photoPath = path.resolve(process.cwd(), cliPhoto || 'assets/profile.jpg')
 
 if (!token) fail('TELEGRAM_BOT_TOKEN is missing.')
 if (!secret) fail('TELEGRAM_WEBHOOK_SECRET is missing.')
@@ -45,8 +49,23 @@ if (!/^[A-Za-z0-9_-]{1,256}$/.test(secret)) {
   fail('TELEGRAM_WEBHOOK_SECRET may only contain A-Z, a-z, 0-9, _ and -.')
 }
 
+const BOT_PROFILE = {
+  name: 'RailChai PNR Status',
+  description:
+    'RailChai PNR Bot\n\nApna 10 digit ka PNR bhejiye aur turant status paayein — train ka naam, journey date, platform, chart status aur har passenger ka booking/current status.\n\nSimple, fast aur free.',
+  shortDescription:
+    '10 digit PNR bhejiye aur turant train, platform aur passenger status paayein. RailChai — simple PNR status.',
+  commands: [
+    { command: 'pnr', description: 'PNR status check karein' },
+    { command: 'help', description: 'Madad aur use karne ka tarika' },
+    { command: 'start', description: 'Bot shuru karein' },
+  ],
+}
+
+const apiUrl = (method) => `https://api.telegram.org/bot${token}/${method}`
+
 async function call(method, payload = {}) {
-  const response = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+  const response = await fetch(apiUrl(method), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -58,9 +77,32 @@ async function call(method, payload = {}) {
   return json.result
 }
 
+async function setProfilePhoto(filePath) {
+  if (!fs.existsSync(filePath)) {
+    throw new Error(`Profile photo not found: ${filePath}`)
+  }
+  const bytes = fs.readFileSync(filePath)
+  const form = new FormData()
+  form.append('photo', JSON.stringify({ type: 'static', photo: 'attach://profile_photo' }))
+  form.append('profile_photo', new Blob([bytes], { type: 'image/jpeg' }), path.basename(filePath))
+  const response = await fetch(apiUrl('setMyProfilePhoto'), { method: 'POST', body: form })
+  const json = await response.json().catch(() => null)
+  if (!response.ok || !json?.ok) {
+    throw new Error(`setMyProfilePhoto failed: ${json?.description || `HTTP ${response.status}`}`)
+  }
+  return json.result
+}
+
 try {
   const me = await call('getMe')
   console.log(`Bot: @${me.username} (${me.first_name})`)
+
+  await call('setMyName', { name: BOT_PROFILE.name })
+  await call('setMyDescription', { description: BOT_PROFILE.description })
+  await call('setMyShortDescription', { short_description: BOT_PROFILE.shortDescription })
+  await call('setMyCommands', { commands: BOT_PROFILE.commands })
+  await setProfilePhoto(photoPath)
+  console.log(`Profile updated: ${BOT_PROFILE.name} + photo (${path.basename(photoPath)})`)
 
   await call('setWebhook', {
     url: `${baseUrl}/api/telegram`,
@@ -70,47 +112,28 @@ try {
   })
   console.log(`Webhook set: ${baseUrl}/api/telegram`)
 
-  await call('setMyCommands', {
-    commands: [
-      { command: 'pnr', description: 'PNR status check karein — /pnr 10-digit PNR' },
-      { command: 'help', description: 'Kaise use karein' },
-      { command: 'start', description: 'Bot shuru karein' },
-    ],
-  })
+  const [name, description, shortDescription, commands, info] = await Promise.all([
+    call('getMyName'),
+    call('getMyDescription'),
+    call('getMyShortDescription'),
+    call('getMyCommands'),
+    call('getWebhookInfo'),
+  ])
 
-  const optionalCalls = [
-    [
-      'setMyDescription',
-      {
-        description:
-          'Apna 10-digit PNR bhejiye aur turant train, chart status, platform aur passenger status paayein. Live data via ConfirmTkt.',
-      },
-    ],
-    [
-      'setMyShortDescription',
-      {
-        short_description:
-          '10-digit PNR bhejiye, turant PNR status paayein — train, chart, platform aur passenger status.',
-      },
-    ],
-  ]
-  for (const [method, payload] of optionalCalls) {
-    try {
-      await call(method, payload)
-    } catch (error) {
-      console.warn(`Optional ${method} skipped: ${error.message}`)
-    }
-  }
-
-  const info = await call('getWebhookInfo')
   console.log(
     JSON.stringify(
       {
-        url: info.url,
-        pending_update_count: info.pending_update_count,
-        last_error_date: info.last_error_date ?? null,
-        last_error_message: info.last_error_message ?? null,
-        max_connections: info.max_connections,
+        name: name.name,
+        description: description.description,
+        short_description: shortDescription.short_description,
+        commands: commands.map((item) => `/${item.command} — ${item.description}`),
+        webhook: {
+          url: info.url,
+          pending_update_count: info.pending_update_count,
+          last_error_date: info.last_error_date ?? null,
+          last_error_message: info.last_error_message ?? null,
+          max_connections: info.max_connections,
+        },
       },
       null,
       2,
