@@ -52,9 +52,9 @@ if (!/^[A-Za-z0-9_-]{1,256}$/.test(secret)) {
 const BOT_PROFILE = {
   name: 'RailChai PNR Status',
   description:
-    'RailChai PNR Bot\n\nApna 10 digit ka PNR bhejiye aur turant status paayein — train ka naam, journey date, platform, chart status aur har passenger ka booking/current status.\n\nSimple, fast aur free.',
+    'RailChai PNR Bot\n\nApna 10 digit ka PNR bhejiye ya ticket ki PDF/photo bhejiye aur turant status paayein — train ka naam, journey date, platform, chart status aur har passenger ka booking/current status.\n\nSimple, fast aur free.',
   shortDescription:
-    '10 digit PNR bhejiye aur turant train, platform aur passenger status paayein. RailChai — simple PNR status.',
+    'PNR ya ticket ki PDF/photo bhejiye aur turant train, platform aur passenger status paayein. RailChai.',
   commands: [
     { command: 'pnr', description: 'PNR status check karein' },
     { command: 'help', description: 'Madad aur use karne ka tarika' },

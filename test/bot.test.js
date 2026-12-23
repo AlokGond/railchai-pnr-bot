@@ -18,6 +18,7 @@ import {
 } from '../lib/format.js'
 import { HELP_TEXT, WELCOME_TEXT, errorText, handleUpdate } from '../lib/handler.js'
 import { TelegramApiError, createTelegramApi } from '../lib/telegram.js'
+import { MAX_TICKET_FILE_BYTES, TicketAnalysisError } from '../lib/ticket.js'
 
 const FIXED_NOW = new Date('2026-12-22T12:00:00Z') // 5:30 pm IST
 const TEST_PNR = '1234567890'
@@ -463,9 +464,10 @@ test('/pnr command, /start and /help work, including @botname suffix', async () 
   assert.match(suffixed.calls.at(-1)[2], /PNR 1234567890/)
 })
 
-test('bot copy is branded RailChai and never mentions the upstream data provider', () => {
+test('bot copy is branded RailChai, mentions PDF/photo tickets and never names the provider', () => {
   for (const text of [WELCOME_TEXT, HELP_TEXT]) {
     assert.match(text, /RailChai/)
+    assert.match(text, /PDF\/photo|PDF, photo/)
     assert.ok(!/confirmtkt/i.test(text))
   }
   const errors = ['flushed', 'invalid', 'rate_limited', 'timeout', 'network', 'schedule_unavailable', 'other']
@@ -515,6 +517,216 @@ test('non-PNR text and non-text messages get clear guidance', async () => {
   const sticker = makeDeps()
   await handleUpdate({ update_id: 2, message: { chat: { id: 777 }, sticker: { file_id: 'x' } } }, sticker.deps)
   assert.match(sticker.calls.at(-1)[2], /PNR text me bhejiye/)
+  assert.match(sticker.calls.at(-1)[2], /PDF\/photo/)
+})
+
+test('ticket photo is downloaded, analysed and answered with a RailChai status card', async () => {
+  let requestedFileId = ''
+  let download = null
+  let analysed = null
+  const { deps, calls } = makeDeps({
+    api: {
+      getFile: async (fileId) => {
+        requestedFileId = fileId
+        return { file_id: fileId, file_path: 'photos/ticket_1.jpg', file_size: 2048 }
+      },
+      downloadFile: async (filePath, options) => {
+        download = { filePath, options }
+        return Buffer.from('fake-jpeg-bytes')
+      },
+    },
+    analyzeTicket: async (buffer, meta) => {
+      analysed = { buffer, meta }
+      return { pnr: TEST_PNR, details: { trainNo: '14674' }, fileType: 'image' }
+    },
+  })
+
+  await handleUpdate(
+    {
+      update_id: 20,
+      message: {
+        message_id: 101,
+        chat: { id: 777 },
+        photo: [
+          { file_id: 'small', width: 90, height: 120, file_size: 100 },
+          { file_id: 'large', width: 900, height: 1200, file_size: 2048 },
+        ],
+      },
+    },
+    deps,
+  )
+
+  assert.equal(requestedFileId, 'large')
+  assert.equal(download.filePath, 'photos/ticket_1.jpg')
+  assert.equal(download.options.maxBytes, MAX_TICKET_FILE_BYTES)
+  assert.deepEqual(analysed.buffer, Buffer.from('fake-jpeg-bytes'))
+  assert.deepEqual(analysed.meta, { fileName: 'photo.jpg', mimeType: 'image/jpeg' })
+  assert.equal(calls.filter(([name]) => name === 'sendChatAction').length, 1)
+
+  const [, chatId, text, extra] = calls.at(-1)
+  assert.equal(chatId, 777)
+  assert.match(text, /^📄 <b>Ticket se PNR mil gaya<\/b>\n\n🚆 <b>PNR 1234567890<\/b>/)
+  assert.match(text, /Shaheed Exp<\/b> · Train 14674/)
+  assert.equal(extra.parse_mode, 'HTML')
+  assert.equal(extra.disable_web_page_preview, true)
+  assert.equal(extra.reply_markup.inline_keyboard[0][0].text, '🔄 Refresh Status')
+  assert.equal(extra.reply_markup.inline_keyboard[0][0].callback_data, 'st:1234567890')
+  assert.ok(!/confirmtkt/i.test(text))
+})
+
+test('PDF attachment without a readable PNR explains what was found and asks for a clearer file', async () => {
+  let meta = null
+  const { deps, calls } = makeDeps({
+    api: {
+      getFile: async () => ({ file_path: 'documents/ticket.pdf', file_size: 90000 }),
+      downloadFile: async () => Buffer.from('%PDF-1.4 fake'),
+    },
+    analyzeTicket: async (_buffer, passedMeta) => {
+      meta = passedMeta
+      return {
+        pnr: null,
+        details: {
+          trainNo: '14674',
+          trainName: 'SHAHEED <EXP>',
+          journeyDate: '22-12-2026',
+          fromCode: 'SIR',
+          toCode: 'DEOS',
+          travelClass: 'SL',
+        },
+        fileType: 'pdf-scan',
+      }
+    },
+  })
+
+  await handleUpdate(
+    {
+      update_id: 21,
+      message: {
+        chat: { id: 777 },
+        document: {
+          file_id: 'pdf-1',
+          file_name: 'ticket.pdf',
+          mime_type: 'application/pdf',
+          file_size: 90000,
+        },
+      },
+    },
+    deps,
+  )
+
+  assert.deepEqual(meta, { fileName: 'ticket.pdf', mimeType: 'application/pdf' })
+  const text = calls.at(-1)[2]
+  assert.match(text, /File padh li, lekin usme 10 digit ka PNR saaf nahi mila/)
+  assert.match(
+    text,
+    /Train 14674 SHAHEED &lt;EXP&gt; · Journey 22-12-2026 · SIR → DEOS · Class SL/,
+  )
+  assert.ok(!text.includes('SHAHEED <EXP>'))
+  assert.ok(!/confirmtkt/i.test(text))
+})
+
+test('PNR in a file caption is used when the attachment cannot be analysed', async () => {
+  const { deps, calls } = makeDeps({
+    api: {
+      getFile: async () => ({ file_path: 'documents/scan.pdf' }),
+      downloadFile: async () => Buffer.from('scan-bytes'),
+    },
+    analyzeTicket: async () => {
+      throw new TicketAnalysisError('OCR engine could not be started.', 'ocr_failed')
+    },
+  })
+
+  await handleUpdate(
+    {
+      update_id: 22,
+      message: {
+        chat: { id: 777 },
+        caption: 'Mera PNR 1234567890 hai',
+        document: { file_id: 'doc-2', file_name: 'scan.pdf', mime_type: 'application/pdf' },
+      },
+    },
+    deps,
+  )
+
+  const text = calls.at(-1)[2]
+  assert.match(text, /^📄 <b>Caption se PNR mil gaya<\/b>\n\n🚆 <b>PNR 1234567890<\/b>/)
+  assert.ok(!/confirmtkt/i.test(text))
+})
+
+test('unsupported files, download failures and oversized files get friendly guidance', async () => {
+  const unsupported = makeDeps({
+    api: {
+      getFile: async () => ({ file_path: 'documents/notes.txt' }),
+      downloadFile: async () => Buffer.from('notes'),
+    },
+    analyzeTicket: async () => {
+      throw new TicketAnalysisError('This file type is not supported.', 'unsupported_type')
+    },
+  })
+  await handleUpdate(
+    {
+      update_id: 23,
+      message: {
+        chat: { id: 777 },
+        document: { file_id: 'doc-3', file_name: 'notes.txt', mime_type: 'text/plain' },
+      },
+    },
+    unsupported.deps,
+  )
+  const unsupportedText = unsupported.calls.at(-1)[2]
+  assert.match(unsupportedText, /Yeh file type support nahi hai/)
+  assert.match(unsupportedText, /PDF/)
+  assert.ok(!/This file type is not supported|confirmtkt/i.test(unsupportedText))
+
+  const failedDownload = makeDeps({
+    api: {
+      getFile: async () => ({ file_path: 'documents/ticket.pdf' }),
+      downloadFile: async () => {
+        throw new Error('socket hang up upstream technical detail')
+      },
+    },
+  })
+  await handleUpdate(
+    {
+      update_id: 24,
+      message: {
+        chat: { id: 777 },
+        document: { file_id: 'doc-4', file_name: 'ticket.pdf', mime_type: 'application/pdf' },
+      },
+    },
+    failedDownload.deps,
+  )
+  const failedText = failedDownload.calls.at(-1)[2]
+  assert.match(failedText, /File download nahi ho payi/)
+  assert.ok(!/socket hang up|upstream technical|confirmtkt/i.test(failedText))
+
+  let getFileCalled = false
+  const tooLarge = makeDeps({
+    api: {
+      getFile: async () => {
+        getFileCalled = true
+        return { file_path: 'documents/huge.pdf' }
+      },
+    },
+  })
+  await handleUpdate(
+    {
+      update_id: 25,
+      message: {
+        chat: { id: 777 },
+        document: {
+          file_id: 'doc-5',
+          file_name: 'huge.pdf',
+          mime_type: 'application/pdf',
+          file_size: MAX_TICKET_FILE_BYTES + 1,
+        },
+      },
+    },
+    tooLarge.deps,
+  )
+  assert.equal(getFileCalled, false)
+  assert.match(tooLarge.calls.at(-1)[2], /10 MB/)
+  assert.match(tooLarge.calls.at(-1)[2], /Chhoti PDF\/photo/)
 })
 
 test('lookup failures send friendly messages instead of throwing', async () => {
@@ -705,6 +917,82 @@ test('createTelegramApi surfaces Bot API descriptions and network failures', asy
     },
   })
   await assert.rejects(offline.sendMessage(1, 'hi'), (error) => error.code === 'network')
+})
+
+test('createTelegramApi getFile and downloadFile fetch the Telegram file bytes', async () => {
+  const requests = []
+  const api = createTelegramApi('TEST-TOKEN', {
+    fetchImpl: async (url, init) => {
+      requests.push({ url, method: init?.method, body: init?.body })
+      if (url.endsWith('/getFile')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            result: { file_id: 'f1', file_path: 'documents/my ticket.pdf' },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+      }
+      return new Response(new Uint8Array([1, 2, 3]), {
+        status: 200,
+        headers: { 'content-length': '3' },
+      })
+    },
+  })
+
+  const file = await api.getFile('f1')
+  assert.equal(file.file_path, 'documents/my ticket.pdf')
+  const bytes = await api.downloadFile(file.file_path)
+  assert.deepEqual([...bytes], [1, 2, 3])
+  assert.deepEqual(
+    requests.map((request) => [request.url, request.method]),
+    [
+      ['https://api.telegram.org/botTEST-TOKEN/getFile', 'POST'],
+      ['https://api.telegram.org/file/botTEST-TOKEN/documents/my%20ticket.pdf', 'GET'],
+    ],
+  )
+  assert.deepEqual(JSON.parse(requests[0].body), { file_id: 'f1' })
+})
+
+test('createTelegramApi downloadFile rejects oversized, empty and failed downloads safely', async () => {
+  const oversized = createTelegramApi('TEST-TOKEN', {
+    fetchImpl: async () =>
+      new Response('x', { status: 200, headers: { 'content-length': '11' } }),
+  })
+  await assert.rejects(oversized.downloadFile('a.pdf', { maxBytes: 10 }), (error) => {
+    assert.ok(error instanceof TelegramApiError)
+    assert.equal(error.code, 'file_too_large')
+    assert.ok(!error.message.includes('TEST-TOKEN'))
+    return true
+  })
+
+  const empty = createTelegramApi('TEST-TOKEN', {
+    fetchImpl: async () => new Response(new Uint8Array(0), { status: 200 }),
+  })
+  await assert.rejects(
+    empty.downloadFile('a.pdf'),
+    (error) => error instanceof TelegramApiError && error.code === 'file_empty',
+  )
+
+  const missing = createTelegramApi('TEST-TOKEN', {
+    fetchImpl: async () => new Response('missing', { status: 404 }),
+  })
+  await assert.rejects(
+    missing.downloadFile('a.pdf'),
+    (error) => error instanceof TelegramApiError && error.code === 'file_download',
+  )
+
+  const noPath = createTelegramApi('TEST-TOKEN', {
+    fetchImpl: async () =>
+      new Response(JSON.stringify({ ok: true, result: { file_id: 'f1' } }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+  })
+  await assert.rejects(
+    noPath.getFile('f1'),
+    (error) => error instanceof TelegramApiError && error.code === 'file_missing',
+  )
 })
 
 /* ------------------------------------------------------------------ */
