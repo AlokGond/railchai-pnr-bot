@@ -52,12 +52,24 @@ if (!/^[A-Za-z0-9_-]{1,256}$/.test(secret)) {
 const BOT_PROFILE = {
   name: 'RailChai PNR Status',
   description:
-    'RailChai PNR Bot\n\nApna 10 digit ka PNR bhejiye ya ticket ki PDF/photo bhejiye aur turant status paayein — train ka naam, journey date, platform, chart status aur har passenger ka booking/current status.\n\nSimple, fast aur free.',
+    'RailChai PNR Bot\n\n10 digit ka PNR ya ticket ki PDF/photo bhejiye aur turant status paayein — train, journey date, platform, chart aur har passenger ka booking/current status.\n\nPNG status card, live train running, trains between stations, station live board, PNR tracking aur saved trips — sab ek hi jagah, free.',
   shortDescription:
-    'PNR ya ticket ki PDF/photo bhejiye aur turant train, platform aur passenger status paayein. RailChai.',
+    'PNR ya ticket ki PDF/photo bhejiye — status, PNG card, live running, station board aur PNR tracking. RailChai.',
   commands: [
     { command: 'pnr', description: 'PNR status check karein' },
-    { command: 'help', description: 'Madad aur use karne ka tarika' },
+    { command: 'card', description: 'PNR ka PNG status card paayein' },
+    { command: 'train', description: 'Train schedule aur stops dekhein' },
+    { command: 'running', description: 'Train ki live running dekhein' },
+    { command: 'trains', description: 'Do stations ke beech trains dhoondein' },
+    { command: 'station', description: 'Station code aur naam search karein' },
+    { command: 'board', description: 'Station ki live board dekhein' },
+    { command: 'track', description: 'PNR track karein aur auto-alert paayein' },
+    { command: 'trips', description: 'Saved trips dekhein' },
+    { command: 'save', description: 'Trip save karein' },
+    { command: 'lang', description: 'Hinglish / Hindi / English badlein' },
+    { command: 'feedback', description: 'RailChai ko feedback bhejein' },
+    { command: 'helpline', description: 'Railway helpline numbers dekhein' },
+    { command: 'help', description: 'Madad aur saare commands' },
     { command: 'start', description: 'Bot shuru karein' },
   ],
 }

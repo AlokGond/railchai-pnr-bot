@@ -284,6 +284,18 @@ test('formatPnrStatus renders a clear, simple RailChai status card', () => {
         { text: '🔄 Refresh Status', callback_data: 'st:1234567890' },
         { text: '🛤 Route & Stops', callback_data: 'rt:1234567890' },
       ],
+      [
+        { text: '🚆 Live Running', callback_data: 'lv:14674:22122026' },
+        { text: '🖼 Card Image', callback_data: 'img:1234567890' },
+      ],
+      [
+        { text: '📋 Copy PNR', copy_text: { text: '1234567890' } },
+        {
+          text: '📤 Share',
+          url: 'https://t.me/share/url?url=https%3A%2F%2Ft.me%2Fpnr_statusbot&text=RailChai%20PNR%20Bot%20%E2%80%94%20PNR%20status%2C%20live%20train%20running%20aur%20station%20board%20ek%20hi%20jagah.',
+        },
+      ],
+      [{ text: '🔔 Track PNR', callback_data: 'tk:1234567890' }],
     ],
   })
 })

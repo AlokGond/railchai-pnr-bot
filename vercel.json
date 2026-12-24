@@ -2,10 +2,43 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "functions": {
     "api/telegram.js": {
-      "maxDuration": 30,
-      "includeFiles": "assets/eng.traineddata"
+      "maxDuration": 60,
+      "includeFiles": "assets/**"
+    },
+    "api/cron.js": {
+      "maxDuration": 60
     }
   },
+  "crons": [
+    {
+      "path": "/api/cron?job=alerts",
+      "schedule": "0 1 * * *"
+    },
+    {
+      "path": "/api/cron?job=alerts",
+      "schedule": "0 7 * * *"
+    },
+    {
+      "path": "/api/cron?job=alerts",
+      "schedule": "0 13 * * *"
+    },
+    {
+      "path": "/api/cron?job=alerts",
+      "schedule": "0 19 * * *"
+    },
+    {
+      "path": "/api/cron?job=reminders",
+      "schedule": "15 2 * * *"
+    },
+    {
+      "path": "/api/cron?job=reminders",
+      "schedule": "15 14 * * *"
+    },
+    {
+      "path": "/api/cron?job=cleanup",
+      "schedule": "30 20 * * *"
+    }
+  ],
   "rewrites": [
     {
       "source": "/",
